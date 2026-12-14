@@ -252,11 +252,12 @@ class MainActivity : FlutterActivity() {
                     val mimeType = call.argument<String>("mimeType")
                         ?: "application/octet-stream"
                     val bytes = call.argument<ByteArray>("bytes")
+                    val replace = call.argument<List<String>>("replace") ?: emptyList()
                     if (name.isNullOrEmpty() || bytes == null) {
                         result.error("BAD_ARGS", "Missing name or bytes", null)
                     } else {
                         runOffThread(
-                            work = { exportToDownloads(name, mimeType, bytes) },
+                            work = { exportToDownloads(name, mimeType, bytes, replace) },
                             onSuccess = { result.success(it) },
                             onError = { result.error("EXPORT_FAILED", it.message, null) },
                         )
@@ -491,7 +492,12 @@ class MainActivity : FlutterActivity() {
      * (typically TVs) without a document-tree picker. Returns the display path,
      * or null below Android 10 where the collection API is unavailable.
      */
-    private fun exportToDownloads(name: String, mimeType: String, bytes: ByteArray): String? {
+    private fun exportToDownloads(
+        name: String,
+        mimeType: String,
+        bytes: ByteArray,
+        replace: List<String>,
+    ): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values = ContentValues().apply {
@@ -515,6 +521,13 @@ class MainActivity : FlutterActivity() {
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         contentResolver.update(uri, values, null, null)
+        val stale = replace.map(Uri::parse).filter { it != uri }
+        val deleted = stale.map { runCatching { contentResolver.delete(it, null, null) }.isSuccess }
+        if (stale.isNotEmpty() && deleted.all { it }) {
+            values.clear()
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            contentResolver.update(uri, values, null, null)
+        }
         return "${Environment.DIRECTORY_DOWNLOADS}/$EXPORT_FOLDER/$name"
     }
 

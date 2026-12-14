@@ -37,17 +37,20 @@ class DocumentTreeBridge {
     return result == null ? null : Uri.parse(result);
   }
 
-  /// Writes [bytes] to `Downloads/Obtainium/[name]` through MediaStore.
-  /// Returns the display path, or null below Android 10.
+  /// Writes [bytes] to `Downloads/Obtainium/[name]` through MediaStore, then
+  /// deletes the [replace] entries, so they are only removed once the new
+  /// file exists. Returns the display path, or null below Android 10.
   Future<String?> exportToDownloads({
     required String name,
     required String mimeType,
     required Uint8List bytes,
+    List<Uri> replace = const [],
   }) {
     return _channel.invokeMethod<String>('exportToDownloads', {
       'name': name,
       'mimeType': mimeType,
       'bytes': bytes,
+      'replace': [for (final uri in replace) uri.toString()],
     });
   }
 

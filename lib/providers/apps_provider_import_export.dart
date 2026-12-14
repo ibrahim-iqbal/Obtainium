@@ -125,10 +125,14 @@ extension AppsProviderImportExport on AppsProvider {
     final customName = settingsProvider.autoExportFileName;
     final hasCustomName = customName != null && customName.isNotEmpty;
     var exportDir = await settingsProvider.getExportDir();
+    final customFileName = '$customName.json';
+    final customNameCopy = RegExp(
+      '^${RegExp.escape(customName ?? '')} \\(\\d+\\)\\.json\$',
+    );
     bool matchesAutoExportName(String name) =>
         name.endsWith('-auto.json') ||
-        (hasCustomName && name == '$customName.json');
-    final useDownloadsDir = exportDir?.toString() == kDownloadsExportDir;
+        (hasCustomName &&
+            (name == customFileName || customNameCopy.hasMatch(name)));
     if (isAuto) {
       if (!settingsProvider.autoExportOnChanges) {
         return null;
@@ -141,27 +145,6 @@ extension AppsProviderImportExport on AppsProvider {
         }
         return null;
       }
-      if (useDownloadsDir) {
-        for (final f
-            in (await DocumentTreeBridge.instance.downloadsExports()).where(
-              (f) => matchesAutoExportName(f.name),
-            )) {
-          // Await so the old files are gone before the replacement is created;
-          // an unawaited delete could race the new file (same custom name) and
-          // an export failure would otherwise already have lost the backup.
-          await DocumentTreeBridge.instance.deleteDownloadsExport(f.uri);
-        }
-      } else {
-        final files = await saf
-            .listFiles(exportDir, columns: [saf.DocumentFileColumn.id])
-            .where((f) => matchesAutoExportName(f.uri.pathSegments.last))
-            .toList();
-        if (files.isNotEmpty) {
-          for (final f in files) {
-            await saf.delete(f.uri);
-          }
-        }
-      }
     }
     if (exportDir == null || pickOnly) {
       await settingsProvider.pickExportDir();
@@ -173,31 +156,64 @@ extension AppsProviderImportExport on AppsProvider {
     String? returnPath;
     if (!pickOnly) {
       const encoder = JsonEncoder.withIndent('    ');
-      final Map<String, dynamic> finalExport = generateExportJSON();
+      final bytes = Uint8List.fromList(
+        utf8.encode(encoder.convert(generateExportJSON())),
+      );
       // In auto mode a custom name gives a fixed file that's overwritten each
       // time, instead of a new timestamped file per change.
       final displayName = (isAuto && hasCustomName)
-          ? '$customName.json'
+          ? customFileName
           : '${tr('obtainiumExportHyphenatedLowercase')}-${DateTime.now().toIso8601String().replaceAll(':', '-')}${isAuto ? '-auto' : ''}.json';
       if (exportDir.toString() == kDownloadsExportDir) {
+        final previous = isAuto
+            ? (await DocumentTreeBridge.instance.downloadsExports())
+                  .where((f) => matchesAutoExportName(f.name))
+                  .map((f) => f.uri)
+                  .toList()
+            : const <Uri>[];
         final path = await DocumentTreeBridge.instance.exportToDownloads(
           name: displayName,
           mimeType: 'application/json',
-          bytes: Uint8List.fromList(utf8.encode(encoder.convert(finalExport))),
+          bytes: bytes,
+          replace: previous,
         );
         if (path == null) {
           throw ObtainiumError(tr('unexpectedError'));
         }
         returnPath = path;
       } else {
+        final previous = isAuto
+            ? await saf
+                  .listFiles(
+                    exportDir,
+                    columns: [
+                      saf.DocumentFileColumn.id,
+                      saf.DocumentFileColumn.displayName,
+                    ],
+                  )
+                  .where(
+                    (f) => matchesAutoExportName(
+                      f.name ?? f.uri.pathSegments.last.split('/').last,
+                    ),
+                  )
+                  .toList()
+            : const <saf.DocumentFile>[];
         final result = await saf.createFile(
           exportDir,
           displayName: displayName,
           mimeType: 'application/json',
-          bytes: Uint8List.fromList(utf8.encode(encoder.convert(finalExport))),
+          bytes: bytes,
         );
         if (result == null) {
           throw ObtainiumError(tr('unexpectedError'));
+        }
+        for (final f in previous) {
+          if (f.uri != result.uri) {
+            await saf.delete(f.uri);
+          }
+        }
+        if (result.name != displayName) {
+          await saf.renameTo(result.uri, displayName);
         }
         returnPath = exportDir.pathSegments
             .join('/')

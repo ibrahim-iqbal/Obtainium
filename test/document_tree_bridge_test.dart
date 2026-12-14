@@ -40,6 +40,43 @@ void main() {
     );
   });
 
+  testWidgets('passes the exports to replace after writing', (tester) async {
+    MethodCall? received;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      received = call;
+      return 'Download/Obtainium/backup.json';
+    });
+    final path = await DocumentTreeBridge.instance.exportToDownloads(
+      name: 'backup.json',
+      mimeType: 'application/json',
+      bytes: Uint8List.fromList([1, 2]),
+      replace: [Uri.parse('content://media/external/downloads/7')],
+    );
+    expect(path, 'Download/Obtainium/backup.json');
+    expect(received?.method, 'exportToDownloads');
+    expect(received?.arguments['replace'], [
+      'content://media/external/downloads/7',
+    ]);
+  });
+
+  testWidgets('replaces nothing by default', (tester) async {
+    MethodCall? received;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      received = call;
+      return 'Download/Obtainium/manual.json';
+    });
+    await DocumentTreeBridge.instance.exportToDownloads(
+      name: 'manual.json',
+      mimeType: 'application/json',
+      bytes: Uint8List(0),
+    );
+    expect(received?.arguments['replace'], isEmpty);
+  });
+
   testWidgets('reports Downloads exports as unsupported off Android', (
     tester,
   ) async {
